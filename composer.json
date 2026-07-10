@@ -1,0 +1,62 @@
+{
+    "name": "zaber-dev/laravel-lock",
+    "description": "Application-level distributed locking for Laravel.",
+    "keywords": [
+        "laravel",
+        "lock",
+        "distributed-locks",
+        "concurrency",
+        "mutex",
+        "redis-locks",
+        "eloquent"
+    ],
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Md Mahedi Zaman Zaber",
+            "role": "Developer"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "illuminate/contracts": "^11.0|^12.0|^13.0",
+        "illuminate/database": "^11.0|^12.0|^13.0",
+        "illuminate/support": "^11.0|^12.0|^13.0",
+        "nesbot/carbon": "^2.63|^3.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^9.0|^10.0|^11.0",
+        "phpunit/phpunit": "^10.5|^11.0|^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "ZaberDev\\Lock\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "ZaberDev\\Lock\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/phpunit"
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "ZaberDev\\Lock\\LockServiceProvider"
+            ],
+            "aliases": {
+                "Lock": "ZaberDev\\Lock\\Facades\\Lock"
+            }
+        }
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true
+}
