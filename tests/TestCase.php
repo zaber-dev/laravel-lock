@@ -9,6 +9,11 @@ use ZaberDev\Lock\LockServiceProvider;
 
 abstract class TestCase extends Orchestra
 {
+    /**
+     * Fix for Orchestra Testbench 9.0.0 accessing undeclared static property when running prefer-lowest.
+     */
+    public static $latestResponse = null;
+
     protected function getPackageProviders($app): array
     {
         return [
