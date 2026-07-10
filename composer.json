@@ -1,13 +1,13 @@
 {
     "name": "zaber-dev/laravel-lock",
-    "description": "Application-level distributed locking for Laravel.",
+    "description": "Application-level distributed locking for Laravel with Eloquent integration, middleware, automatic owner detection, and cache/database storage.",
     "keywords": [
         "laravel",
-        "lock",
-        "distributed-locks",
-        "concurrency",
+        "locking",
+        "distributed-lock",
         "mutex",
-        "redis-locks",
+        "concurrency",
+        "race-condition",
         "eloquent"
     ],
     "license": "MIT",
