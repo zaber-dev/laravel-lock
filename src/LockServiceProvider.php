@@ -42,6 +42,12 @@ class LockServiceProvider extends ServiceProvider
             $this->publishes([
                 __DIR__ . '/../database/migrations/create_locks_table.php.stub' => $this->getMigrationFileName('create_locks_table.php'),
             ], 'locks-migrations');
+
+            $this->publishes([
+                __DIR__ . '/../resources/boost/skills/laravel-lock' => $this->app->basePath('.ai/skills/laravel-lock'),
+            ], ['locks-skill', 'locks-boost-skills']);
+
+            $this->autoPublishBoostSkill();
         }
 
         $this->registerMiddleware();
@@ -57,6 +63,26 @@ class LockServiceProvider extends ServiceProvider
 
         if (method_exists($router, 'aliasMiddleware')) {
             $router->aliasMiddleware('lock', RequireLock::class);
+        }
+    }
+
+    /**
+     * Automatically publish or synchronize the package AI skill when Laravel Boost is installed.
+     */
+    protected function autoPublishBoostSkill(): void
+    {
+        $boostDetected = class_exists(\Laravel\Boost\BoostServiceProvider::class)
+            || is_dir($this->app->basePath('.ai/skills'));
+
+        if (! $boostDetected) {
+            return;
+        }
+
+        $source = __DIR__ . '/../resources/boost/skills/laravel-lock';
+        $destination = $this->app->basePath('.ai/skills/laravel-lock');
+
+        if (is_dir($source) && ! is_dir($destination)) {
+            $this->app['files']->copyDirectory($source, $destination);
         }
     }
 

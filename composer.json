@@ -49,6 +49,11 @@
             "aliases": {
                 "Lock": "ZaberDev\\Lock\\Facades\\Lock"
             }
+        },
+        "boost": {
+            "skills": [
+                "resources/boost/skills/laravel-lock"
+            ]
         }
     },
     "config": {
