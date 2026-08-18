@@ -165,7 +165,56 @@ By packaging operational rules, architectural gotchas, and idiomatic API pattern
 
 ---
 
-## 8. Summary for Contributors & Students
+## 8. Declarative Concurrency via PHP Attributes (`#[Lock]`)
+
+Beyond the imperative `HasLocks::lock()` API, the package also supports a purely declarative style: attaching a `#[Lock]` attribute directly to a model class and letting the package wire up acquisition and release automatically. This is implemented entirely inside `HasLocks` (no new trait) via a `bootHasLocks()` static method:
+
+```php
+public static function bootHasLocks(): void
+{
+    foreach ((new ReflectionClass(static::class))->getAttributes(LockAttribute::class) as $attribute) {
+        static::registerLockAttribute($attribute->newInstance());
+    }
+}
+```
+
+Laravel automatically invokes `boot{TraitName}()` for every trait used by a model the first time that model class boots — the same convention `Illuminate\Database\Eloquent\SoftDeletes::bootSoftDeletes()` relies on internally. This gives `HasLocks` a zero-configuration hook to inspect `ReflectionClass::getAttributes()` for `#[Lock]` metadata without any explicit call site in the consuming model.
+
+### Why `registerModelEvent()` instead of dynamic `static::{$event}()` calls
+
+Once a `#[Lock]` instance is read, its declared events (`updating`, `deleting`, etc.) need listeners registered. The natural-looking approach — `static::{$event}($callback)`, a dynamic static method call — is a trap: `restoring`, `restored`, `forceDeleting`, and `forceDeleted` are only exposed as *public static methods* by the `SoftDeletes` trait. Calling `static::restoring(...)` on a plain model without `SoftDeletes` fatals with "call to undefined method." Instead, `HasLocks` uses `static::registerModelEvent($event, $callback)` — the `protected static` primitive from `Illuminate\Database\Eloquent\Concerns\HasEvents` that every Eloquent model exposes unconditionally, and which `SoftDeletes` itself is built on top of. This lets `#[Lock(on: ['restoring'])]` register cleanly even on models without `SoftDeletes` — the listener is simply never invoked if that event never fires.
+
+### The `Dispatcher::invokeListeners()` halting pitfall
+
+This is the single most important correctness detail in the implementation. Eloquent fires its pre-events (`creating`, `saving`, `updating`, `deleting`) via `fireModelEvent($event)` with `$halt = true` by default, checking the result with `=== false`:
+
+```php
+if ($this->fireModelEvent('updating') === false) {
+    return false;
+}
+```
+
+Internally, `Illuminate\Events\Dispatcher::invokeListeners()` honors `$halt` by returning the **first non-null** listener response immediately — it does not continue calling the remaining listeners:
+
+```php
+if ($halt && ! is_null($response)) {
+    return $response;
+}
+```
+
+This means the acquire-listener registered by `#[Lock]` must return `null` on a successful acquisition, never `true`. Returning `true` would look like a legitimate "halt" response to the dispatcher and silently prevent every other `updating`/`deleting` listener on that model from ever running — including Observers, other packages' trait hooks, or the application's own `static::updating()` closures — the moment a developer adds `#[Lock]` to an existing model. Only a genuine `false` (the documented Eloquent convention for cancelling the operation, used when `throw: false`) or a thrown `LockAcquisitionException` (when `throw: true`, the default) are allowed to short-circuit.
+
+### Owner-token continuity between paired events
+
+`updating` and `updated` fire as two separate event dispatches, so the owner token generated when the lock is acquired must survive between them to release the *same* lock later. `HasLocks` stores it in a plain per-instance property, `protected array $lockAttributeOwners`, keyed by `"{event}:{action}"`. Because it's an ordinary instance property (not a static map keyed by `spl_object_id()`), it needs no manual cleanup — it is garbage collected naturally along with the model instance.
+
+### Accepted limitation: TTL-bounded leaks on mid-persist exceptions
+
+Because acquisition and release are tied to Eloquent's *paired* events rather than a `try...finally` wrapped around `save()`/`delete()`, an exception thrown between the "ing" and "ed" event (e.g. a database error mid-`UPDATE`) prevents the "ed" event — and therefore the release — from ever running. Overriding `save()`/`delete()` directly inside the trait was considered and rejected: a model that defines its own `save()`/`delete()` would silently shadow the trait's version, and the override would need to coordinate awkwardly with `SoftDeletes`'s own `delete()`/`restore()` overrides. The package accepts this as a documented, TTL-bounded limitation instead of engineering around it — the correct mitigation is choosing a sensibly short `ttl` for attribute-driven locks, not chasing every exception path.
+
+---
+
+## 9. Summary for Contributors & Students
 
 By studying this codebase, you will see how modern Laravel 13 packages combine:
 - **Service Providers** (`LockServiceProvider`) for dependency container registration, configuration publishing, and auto-discovering AI skills.
