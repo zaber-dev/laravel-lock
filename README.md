@@ -99,6 +99,7 @@ While `Cache::lock()` handles basic mutex acquisition, **Laravel Lock** is engin
 - **Automatic Owner Detection**: Generates and tracks unique ownership tokens automatically (`user_id`, job ID, or request hash) to ensure threads only release locks they actually own.
 - **Expressive Fluent API**: Chain expressive calls like `Lock::for('process_payout', $user)->ttl(120)->acquire()`.
 - **Native Eloquent Integration**: Attach the `HasLocks` trait to any model for scoped lock management (`$user->lock('billing_charge')->acquire()`).
+- **Declarative `#[Lock]` Attribute**: Automatically acquire and release locks around Eloquent lifecycle events (`updating`, `deleting`, and more) with zero manual acquire/release calls.
 - **Route Middleware**: Protect endpoints automatically using `lock:action_name,duration_in_seconds` with automatic HTTP `429` enforcement and `finally` auto-release cleanup.
 - **Multiple Storage Backends** (Cache & Database): Choose lightweight fast cache stores (Redis, Memcached, Array) or persistent database-backed locks with automatic cleanup.
 - **Immutable DTOs**: Work safely with strict `LockInfo` Data Transfer Objects returning precise metadata (`key`, `owner`, `expiresAt`, `isExpired()`).
@@ -270,7 +271,84 @@ $user->locks()->delete();
 
 ---
 
-### 3. Route Middleware
+### 3. Declarative Locking with the `#[Lock]` Attribute
+
+For models that should always be protected against concurrent writes, skip the manual `->lock()->acquire()`/`->release()` calls entirely by declaring a `#[Lock]` attribute directly on the model class. It hooks into Eloquent's lifecycle events and acquires/releases locks automatically:
+
+```php
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use ZaberDev\Lock\Attributes\Lock;
+use ZaberDev\Lock\HasLocks;
+
+#[Lock] // Defaults: on: ['updating', 'deleting'], ttl: 60, throw: true
+class Invoice extends Model
+{
+    use HasLocks;
+}
+```
+
+With this in place, every `$invoice->update(...)` and `$invoice->delete()` automatically acquires a per-row lock before the operation and releases it immediately after — throwing `LockAcquisitionException` if another process already holds it.
+
+#### Attribute Options
+
+```php
+#[Lock(
+    action: 'update',      // Explicit lock action name (default: derived per-event, see table below)
+    on: ['updating'],       // Eloquent "ing" lifecycle events that trigger acquisition
+    ttl: 30,                // Lock TTL in seconds (default: 60)
+    driver: 'database',     // Storage driver override (default: package's configured default)
+    block: 5,               // Seconds to wait for the lock before giving up (default: null, fails fast)
+    throw: false,           // false: silently cancel the operation instead of throwing (default: true)
+)]
+```
+
+`#[Lock]` is repeatable, so a model can declare independent policies per event group:
+
+```php
+#[Lock(action: 'update', on: ['updating'], ttl: 30)]
+#[Lock(action: 'delete', on: ['deleting'], ttl: 300, driver: 'database')]
+class Account extends Model
+{
+    use HasLocks;
+}
+```
+
+#### Supported Events & Default Actions
+
+| `on` event | Paired release event | Default `action` (when omitted) | Included by default? |
+| :--- | :--- | :--- | :---: |
+| `updating` | `updated` | `update` | ✅ |
+| `deleting` | `deleted` | `delete` | ✅ |
+| `creating` | `created` | `create` | ❌ opt-in |
+| `saving` | `saved` | `save` | ❌ opt-in |
+| `restoring` | `restored` | `restore` | ❌ opt-in |
+| `forceDeleting` | `forceDeleted` | `forceDelete` | ❌ opt-in |
+
+> **⚠️ `creating`/`saving` footgun:** these events fire *before* the model has been assigned a primary key, so the lock cannot be scoped per-row — it collapses to a single lock shared by every new instance of the class. This is sometimes exactly what you want (e.g. serializing all creates of a given model), but it means `#[Lock(on: ['creating'])]` will block *unrelated* rows from being created simultaneously, not just duplicates. Because of this, `creating`/`saving`/`restoring`/`forceDeleting` must be opted into explicitly and are never part of the default `on`.
+
+#### Silent Cancellation (`throw: false`)
+
+By default, a failed acquisition throws `LockAcquisitionException`. Set `throw: false` to instead cancel the operation the way Eloquent natively does — `save()`/`update()`/`delete()` simply return `false`, with no exception:
+
+```php
+#[Lock(action: 'update', throw: false)]
+class Comment extends Model
+{
+    use HasLocks;
+}
+
+$comment->update(['body' => 'Edited']); // Returns false if the row is currently locked, no exception thrown
+```
+
+#### Known Limitation
+
+Because acquisition/release are wired to Eloquent's paired `*ing`/`*ed` events (not a `try...finally` around `save()`/`delete()`), a lock can leak if an exception occurs *between* the two — e.g. a database error mid-`UPDATE`, since the `updated` event that would release the lock never fires. The lock is always bounded by its `ttl`, so keep `ttl` modest for attribute-driven locks rather than relying on prompt release in every failure path.
+
+---
+
+### 4. Route Middleware
 
 Protect routes declaratively without writing boilerplate checks in your controllers using the `RequireLock` middleware:
 
@@ -292,7 +370,7 @@ Route::post('/api/payout', [PayoutController::class, 'store'])
 
 ---
 
-### 4. Working with Storage Backends (`using` & `driver`)
+### 5. Working with Storage Backends (`using` & `driver`)
 
 By default, the package uses the storage engine defined in `config/locks.php`. You can switch storage drivers on the fly per request or action:
 
@@ -321,7 +399,7 @@ public function boot(): void
 
 ---
 
-### 5. Database Pruning (`Prunable`)
+### 6. Database Pruning (`Prunable`)
 
 When using the `database` driver, expired records are automatically marked for pruning via Laravel's `Prunable` trait on the `ZaberDev\Lock\Models\LockModel` model.
 
@@ -336,7 +414,7 @@ Schedule::command('model:prune', ['--model' => LockModel::class])->daily();
 
 ---
 
-### 6. Events
+### 7. Events
 
 Whenever a lock is acquired, released, failed, or force-released, the package dispatches strongly typed events if enabled (`locks.events.dispatch = true`):
 

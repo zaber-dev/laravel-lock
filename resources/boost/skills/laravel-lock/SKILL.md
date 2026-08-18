@@ -83,7 +83,46 @@ $user->locks()->where('action', 'billing_charge')->get();
 
 ---
 
-## 4. Facade & Direct Usage (`Lock::`)
+## 4. Declarative Locking via the `#[Lock]` Attribute
+
+For models that should always be write-protected, prefer the `#[Lock]` attribute over manual `->lock()->acquire()`/`->release()` calls. It hooks into Eloquent's paired lifecycle events and handles acquisition/release automatically:
+
+```php
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use ZaberDev\Lock\Attributes\Lock;
+use ZaberDev\Lock\HasLocks;
+
+#[Lock] // Defaults: on: ['updating', 'deleting'], ttl: 60, throw: true
+class Invoice extends Model
+{
+    use HasLocks; // Required — the attribute is only read by HasLocks::bootHasLocks()
+}
+```
+
+### Attribute Signature
+```php
+#[Lock(
+    action: 'update',   // Explicit action name; default is derived per-event ('update', 'delete', 'create', 'save', 'restore', 'forceDelete')
+    on: ['updating'],    // Eloquent "ing" events to guard: 'updating'/'deleting' by default (PK already known)
+    ttl: 30,             // Lock TTL in seconds (default 60)
+    driver: 'database',  // Storage driver override (default: package's configured default)
+    block: 5,            // Seconds to wait for the lock (default null = fail fast)
+    throw: false,        // false = cancel the operation silently (save()/delete() return false) instead of throwing
+)]
+```
+
+`#[Lock]` is repeatable — stack multiple attributes to give different event groups independent policies (different `action`/`ttl`/`driver`).
+
+### Rules for AI Agents
+- **`creating`/`saving` are opt-in only** and must never be recommended as a per-row guard: they fire before the model has a primary key, so the lock collapses to one shared key across every new instance of that class (deliberately serializes all creates, not just duplicates).
+- Do not suggest overriding `save()`/`delete()` to "fix" lock release around exceptions — the package intentionally uses paired Eloquent events (`updating`→`updated`, etc.) and accepts a TTL-bounded leak if persistence throws mid-write. Recommend a modest `ttl` instead.
+- `throw: true` (default) raises `LockAcquisitionException` (HTTP 423); `throw: false` mirrors Eloquent's own event-cancellation convention (`save()`/`update()`/`delete()` return `false`, no exception).
+
+---
+
+## 5. Facade & Direct Usage (`Lock::`)
 
 For global actions or scalar targets (`$ip`, `$jobId`, `$id`), use the `Lock` facade:
 
@@ -105,7 +144,7 @@ Lock::forceRelease('generate_invoice', $invoiceId);
 
 ---
 
-## 5. Atomic Execution & Safe Concurrency (`->block()`)
+## 6. Atomic Execution & Safe Concurrency (`->block()`)
 
 **Best Practice:** Whenever performing an action that must never run concurrently across threads or requests (e.g., financial charges, PDF generation, inventory updates), use `block()` instead of manual `acquire()` + `release()`:
 
@@ -134,7 +173,7 @@ try {
 
 ---
 
-## 6. Route & Endpoint Middleware (`lock`)
+## 7. Route & Endpoint Middleware (`lock`)
 
 The package automatically registers the `lock` route middleware alias:
 
@@ -156,7 +195,7 @@ Route::post('/export-data', [ExportController::class, 'generate'])
 
 ---
 
-## 7. Exception Handling & HTTP 429 Responses
+## 8. Exception Handling & HTTP 429 Responses
 
 `ZaberDev\Lock\Exceptions\LockAcquisitionException` extends `Symfony\Component\HttpKernel\Exception\HttpException` (`HTTP 429`).
 When thrown in web or API controllers, Laravel automatically renders a `429 Too Many Requests` response.
@@ -175,7 +214,7 @@ try {
 
 ---
 
-## 8. Database Migration & Pruning
+## 9. Database Migration & Pruning
 
 When using the `database` driver, ensure the migration is published and run:
 ```bash
@@ -201,3 +240,4 @@ Schedule::command('model:prune', ['--model' => LockModel::class])->daily();
 3. Prefer `$pending->block(fn() => ...)` for state-mutating actions to ensure safe `try...finally` release handling and exception propagation.
 4. Use `->ttl(seconds)` or `->forMinutes(minutes)` to configure appropriate lock timeouts.
 5. Rely on the `lock` middleware for simple HTTP endpoints where user or IP locking is sufficient.
+6. Prefer `#[Lock(...)]` over manual `->lock()->acquire()`/`->release()` calls when the desired semantics is "serialize writes to this row" — it needs no boilerplate in controllers/services and can't be forgotten.
